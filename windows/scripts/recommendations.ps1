@@ -1,4 +1,4 @@
-function Get-RecommendationTitle {
+﻿function Get-RecommendationTitle {
   param([string]$Id)
   switch ($Id) {
     'matt-pocock-skills' { 'Matt Pocock Skills' }

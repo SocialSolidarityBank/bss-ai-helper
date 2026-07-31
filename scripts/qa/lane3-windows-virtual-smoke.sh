@@ -33,6 +33,8 @@ set +e
   assert_file "$lib"
   assert_file "$readme"
   assert_file "$docker_step"
+  assert_file "$ROOT/config/helper-model.json"
+  assert_file "$ROOT/scripts/qa/windows-state-report-contract.ps1"
 
   assert_contains "$install" '\[switch\]\$DryRun'
   assert_contains "$install" '\[switch\]\$List'
@@ -54,6 +56,17 @@ set +e
   assert_contains "$lib" '\[dry-run\]'
   assert_contains "$lib" 'function Install-WingetPackage'
   assert_contains "$lib" '--scope user'
+
+  assert_contains "$ROOT/windows/scripts/state.ps1" 'function Get-HelperModel'
+  assert_contains "$ROOT/windows/scripts/state.ps1" 'function Get-StepLabel'
+  assert_contains "$ROOT/windows/scripts/state.ps1" 'Set-ToolInState -State \$state -Name \$Title'
+  assert_contains "$ROOT/windows/scripts/state.ps1" '\[System.IO.File\]::Replace'
+  assert_contains "$ROOT/windows/scripts/state.ps1" 'function Add-Utf8JsonLine'
+  assert_contains "$ROOT/windows/scripts/state.ps1" '진행됨'
+  assert_contains "$ROOT/windows/scripts/report.ps1" 'nextAction'
+  assert_contains "$ROOT/windows/scripts/report.ps1" 'officialDocs'
+  assert_contains "$ROOT/windows/scripts/report.ps1" 'installedCount'
+  assert_contains "$ROOT/windows/scripts/wizard.ps1" 'Complete-WizardReport'
 
   for spec in "${steps[@]}"; do
     file="${spec%%:*}"

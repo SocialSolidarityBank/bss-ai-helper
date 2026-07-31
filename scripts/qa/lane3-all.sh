@@ -43,6 +43,7 @@ case "$mode" in
     "$QA_DIR/lane3-progress-status.sh"
     "$QA_DIR/lane3-progress-status.sh" malformed
     "$QA_DIR/lane3-progress-status.sh" classic
+    "$QA_DIR/lane3-state-report-contract.sh"
     "$QA_DIR/lane3-codex-surface.sh" skill-add
     "$QA_DIR/lane3-codex-surface.sh" fallback
     "$QA_DIR/lane3-codex-surface.sh" aliases

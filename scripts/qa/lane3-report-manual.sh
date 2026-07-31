@@ -46,6 +46,7 @@ case "$mode" in
     assert_contains "$manual" '처음 시작하기'
     assert_contains "$manual" '설치한 도구'
     assert_contains "$manual" '설치하지 않은 도구'
+    assert_not_contains "$manual" '없습니다\.: (pending|none)'
     note "PASS G010-COMPLETED $evidence"
     ;;
 esac

@@ -1,4 +1,4 @@
-function Read-WizardChoice {
+﻿function Read-WizardChoice {
   param([string]$Prompt, [string]$Default = '')
   if ($script:AssumeYes) { return $Default }
   if ([Console]::IsInputRedirected) {
@@ -30,6 +30,21 @@ function Invoke-WizardRecovery {
 
 . (Join-Path $PSScriptRoot 'wizard-base.ps1')
 . (Join-Path $PSScriptRoot 'wizard-ai.ps1')
+. (Join-Path $PSScriptRoot 'report.ps1')
+
+function Complete-WizardReport {
+  Set-StepStatus -Step 'report' -Status 'complete' -Note '질문형 설치 결과'
+  try {
+    New-HelperReport
+    Append-History -Event 'report' -Status 'complete' -Detail '리포트와 HTML 설명서 생성'
+    Write-Ok "설치 결과 리포트를 만들었습니다: $(Get-ReportPath)"
+  } catch {
+    Set-StepStatus -Step 'report' -Status 'failed' -Note '리포트 생성 실패'
+    Append-History -Event 'report' -Status 'failed' -Detail ([string]$_.Exception.Message)
+    Write-Warn '설치 상태는 저장했지만 결과 리포트를 만들지 못했습니다.'
+    throw
+  }
+}
 
 function Start-Wizard {
   param([string]$Platform = 'Windows', [string]$Root)
@@ -48,12 +63,14 @@ function Start-Wizard {
       Invoke-GithubStep
       Invoke-AiToolsStep -Root $Root
       Invoke-AddonsStep
+      Complete-WizardReport
       Write-Ok "질문형 설치를 마쳤습니다. 상태 파일: $(Get-StatePath)"
     }
     '3' {
       Invoke-GithubStep
       Invoke-AiToolsStep -Root $Root
       Invoke-AddonsStep
+      Complete-WizardReport
       Write-Ok "질문형 설정을 마쳤습니다. 상태 파일: $(Get-StatePath)"
     }
     default { Write-Info '종료합니다.' }

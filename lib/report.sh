@@ -6,11 +6,12 @@ source "$_bss_report_dir/state.sh"
 
 bss_generate_report() {
   bss_ensure_home
-  local state report manual history
+  local state report manual history model
   state="$(bss_state_path)"
   report="$(bss_report_path)"
   manual="$(bss_manual_path)"
   history="$(bss_history_path)"
+  model="$(bss_model_path)"
 
   if [[ ! -f "$state" ]]; then
     printf 'state file not found: %s\n' "$state" >&2
@@ -21,35 +22,46 @@ bss_generate_report() {
     return 1
   fi
 
-  python3 - "$state" "$report" "$manual" "$history" <<'PY'
+  python3 - "$state" "$report" "$manual" "$history" "$model" <<'PY'
 import datetime as dt
 import html
 import json
+import re
 import sys
 from pathlib import Path
 
-state_path, report_path, manual_path, history_path = map(Path, sys.argv[1:])
+state_path, report_path, manual_path, history_path, model_path = map(Path, sys.argv[1:])
 data = json.loads(state_path.read_text(encoding="utf-8"))
+model = json.loads(model_path.read_text(encoding="utf-8"))
 tools = data.get("tools") or []
 steps = data.get("steps") or {}
-phrases = data.get("restartPhrases") or ["BSS AI Helper 실행해줘", "AI 세팅 이어서 해줘", "개발환경 설치 도와줘"]
+phrases = data.get("restartPhrases") or model.get("restartPhrases") or []
+aliases = model.get("commandAliases") or []
+official_docs = model.get("officialDocs") or []
 
-def label_tool(tool):
+def tool_summary(tool):
     name = tool.get("name", "이름 없는 도구")
+    if tool.get("placeholder"):
+        return name
     status = tool.get("status", "unknown")
     reason = tool.get("reason") or ""
     next_action = tool.get("nextAction") or ""
     detail = " / ".join(x for x in [reason, next_action] if x)
     if detail:
-        return f"- {name}: {status} - {detail}"
-    return f"- {name}: {status}"
+        return f"{name}: {status} - {detail}"
+    return f"{name}: {status}"
+
+def markdown_escape(value):
+    return re.sub(r"([\\`*_\[\]<>!|])", r"\\\1", str(value))
 
 installed = [t for t in tools if t.get("status") in {"installed", "complete", "completed"}]
 not_installed = [t for t in tools if t.get("status") not in {"installed", "complete", "completed"}]
+installed_count = len(installed)
+not_installed_count = len(not_installed)
 if not installed:
-    installed = [{"name": "아직 설치 완료로 기록된 도구가 없습니다.", "status": "pending"}]
+    installed = [{"name": "아직 설치 완료로 기록된 도구가 없습니다.", "placeholder": True}]
 if not not_installed:
-    not_installed = [{"name": "설치하지 않은 도구가 없습니다.", "status": "none"}]
+    not_installed = [{"name": "설치하지 않은 도구가 없습니다.", "placeholder": True}]
 
 now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
 report_lines = [
@@ -69,20 +81,25 @@ report_lines = [
     "Codex가 열리면 `BSS AI Helper 실행해줘`라고 말합니다.",
     "",
     "## 설치한 도구",
-    *[label_tool(t) for t in installed],
+    *[f"- {markdown_escape(tool_summary(t))}" for t in installed],
     "",
     "## 설치하지 않은 도구",
-    *[label_tool(t) for t in not_installed],
+    *[f"- {markdown_escape(tool_summary(t))}" for t in not_installed],
     "",
     "## 다시 시작하기",
     *[f"- `{p}`" for p in phrases],
     "",
-    "터미널에서는 `bss-ai-helper`, `ai-helper`, `bss-ai`를 사용할 수 있습니다.",
+    "터미널에서는 " + ", ".join(f"`{alias}`" for alias in aliases) + "를 사용할 수 있습니다.",
 ]
 report_path.write_text("\n".join(report_lines) + "\n", encoding="utf-8")
 
 def li(items):
-    return "\n".join(f"<li>{html.escape(label_tool(t)[2:])}</li>" for t in items)
+    return "\n".join(f"<li>{html.escape(tool_summary(t))}</li>" for t in items)
+
+docs_html = "\n".join(
+    f'<li><a href="{html.escape(str(row.get("url", "")))}">{html.escape(str(row.get("label", "")))}</a></li>'
+    for row in official_docs
+)
 
 manual_path.parent.mkdir(parents=True, exist_ok=True)
 manual = f"""<!DOCTYPE html>
@@ -128,15 +145,7 @@ codex</code></pre>
 <section>
 <h2>공식 문서</h2>
 <ul>
-<li><a href="https://developers.openai.com/codex/cli">Codex CLI</a></li>
-<li><a href="https://developers.openai.com/codex/ide">Codex IDE</a></li>
-<li><a href="https://docs.anthropic.com/en/docs/claude-code/overview">Claude Code overview</a></li>
-<li><a href="https://docs.anthropic.com/en/docs/claude-code/ide-integrations">Claude Code IDE integrations</a></li>
-<li><a href="https://github.com/signup">GitHub signup</a></li>
-<li><a href="https://cli.github.com/manual/">GitHub CLI manual</a></li>
-<li><a href="https://github.com/yeachan-heo/oh-my-claudecode">oh-my-claudecode</a></li>
-<li><a href="https://github.com/obra/superpowers">Superpowers</a></li>
-<li><a href="https://github.com/mattpocock/skills">Matt Pocock Skills</a></li>
+{docs_html}
 </ul>
 </section>
 <details>
@@ -153,8 +162,8 @@ history = {
     "createdAt": now,
     "reportPath": str(report_path),
     "manualPath": str(manual_path),
-    "installedCount": len(installed),
-    "notInstalledCount": len(not_installed),
+    "installedCount": installed_count,
+    "notInstalledCount": not_installed_count,
 }
 with history_path.open("a", encoding="utf-8") as f:
     f.write(json.dumps(history, ensure_ascii=False) + "\n")

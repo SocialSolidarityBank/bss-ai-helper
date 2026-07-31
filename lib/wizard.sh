@@ -7,6 +7,20 @@ source "$_WIZARD_LIB_DIR/wizard-base.sh"
 source "$_WIZARD_LIB_DIR/wizard-github.sh"
 source "$_WIZARD_LIB_DIR/wizard-ai.sh"
 source "$_WIZARD_LIB_DIR/wizard-addons.sh"
+source "$_WIZARD_LIB_DIR/report.sh"
+
+_wizard_finish_report() {
+  state_set_step_status report complete "질문형 설치 결과"
+  if bss_generate_report; then
+    state_append_history report complete "리포트와 HTML 설명서 생성"
+    ok "설치 결과 리포트를 만들었습니다: $(report_path)"
+  else
+    state_set_step_status report failed "리포트 생성 실패"
+    state_append_history report failed "리포트 생성 실패"
+    warn "설치 상태는 저장했지만 결과 리포트를 만들지 못했습니다."
+    return 1
+  fi
+}
 
 run_wizard() {
   local platform="${1:-macos}" choice
@@ -32,12 +46,14 @@ run_wizard() {
       wizard_step_github "$platform"
       wizard_step_ai_tools "$platform"
       wizard_step_addons "$platform"
+      _wizard_finish_report || return 1
       ok "질문형 설치를 마쳤습니다. 상태 파일: $(state_path)"
       ;;
     3|"AI"|"ai")
       wizard_step_github "$platform"
       wizard_step_ai_tools "$platform"
       wizard_step_addons "$platform"
+      _wizard_finish_report || return 1
       ok "질문형 설정을 마쳤습니다. 상태 파일: $(state_path)"
       ;;
     4|"기존"|"classic")

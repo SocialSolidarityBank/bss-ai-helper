@@ -1,4 +1,4 @@
-function Invoke-InstallerStep {
+﻿function Invoke-InstallerStep {
   param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Root)
   $files = @{
     prereqs = '01-prereqs.ps1'
@@ -36,9 +36,11 @@ function Invoke-BaseStep {
       Invoke-InstallerStep -Id 'packages' -Root $Root
       Invoke-InstallerStep -Id 'runtimes' -Root $Root
       Set-StepStatus -Step 'base-tools' -Status 'complete' -Note "$Platform dry-run=$($script:DryRun)"
+      Append-History -Event 'base-tools' -Status 'complete' -Detail "$Platform dry-run=$($script:DryRun)"
     }
     '2' {
       Set-StepStatus -Step 'base-tools' -Status 'skipped' -Note $Platform
+      Append-History -Event 'base-tools' -Status 'skipped' -Detail $Platform
       Show-Status
       return
     }
@@ -62,8 +64,10 @@ function Invoke-BaseStep {
     Set-StepStatus -Step 'shell' -Status 'in_progress'
     Invoke-InstallerStep -Id 'shell' -Root $Root
     Set-StepStatus -Step 'shell' -Status 'complete' -Note "$Platform dry-run=$($script:DryRun)"
+    Append-History -Event 'shell' -Status 'complete' -Detail "$Platform dry-run=$($script:DryRun)"
   } else {
     Set-StepStatus -Step 'shell' -Status 'skipped' -Note $Platform
+    Append-History -Event 'shell' -Status 'skipped' -Detail $Platform
   }
 }
 

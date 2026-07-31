@@ -14,6 +14,27 @@ _state_python() {
   fi
 }
 
+_state_model_version() {
+  sed -n 's/^[[:space:]]*"schemaVersion":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$(bss_model_path)" | head -n 1
+}
+
+_state_model_restart_phrases_json() {
+  awk '
+    /"restartPhrases"[[:space:]]*:/ { active=1; next }
+    active && /^[[:space:]]*]/ { exit }
+    active {
+      line=$0
+      sub(/^[[:space:]]*/, "", line)
+      sub(/,[[:space:]]*$/, "", line)
+      if (line ~ /^".*"$/) {
+        values = values separator line
+        separator = ","
+      }
+    }
+    END { print "[" values "]" }
+  ' "$(bss_model_path)"
+}
+
 state_validate() {
   local path="${1:-$(state_path)}" py
   [[ -f "$path" ]] || return 2
@@ -30,79 +51,121 @@ PY
 }
 
 state_init() {
-  local path py
+  local path model py version phrases
   bss_ensure_home
   path="$(state_path)"
+  model="$(bss_model_path)"
   if [[ ! -f "$path" ]]; then
-    printf '{"version":1,"steps":{},"ai_services":[],"aiServices":[],"addons":{},"tools":[]}\n' > "$path"
+    py="$(_state_python)" || {
+      version="$(_state_model_version)"
+      phrases="$(_state_model_restart_phrases_json)"
+      [[ -n "$version" && "$phrases" != "[]" ]] || return 1
+      printf '{"version":%s,"schemaVersion":%s,"steps":{},"ai_services":[],"aiServices":[],"addons":{},"tools":[],"restartPhrases":%s}\n' \
+        "$version" "$version" "$phrases" > "$path"
+      return 0
+    }
+    "$py" - "$path" "$model" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+path, model_path = sys.argv[1:]
+model = json.load(open(model_path, encoding="utf-8"))
+data = {
+    "version": model.get("schemaVersion", 1),
+    "schemaVersion": model.get("schemaVersion", 1),
+    "steps": {},
+    "ai_services": [],
+    "aiServices": [],
+    "addons": {},
+    "tools": [],
+    "restartPhrases": model.get("restartPhrases", []),
+}
+fd, tmp = tempfile.mkstemp(prefix=".state.", suffix=".tmp", dir=os.path.dirname(path) or ".")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+finally:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+PY
     return 0
   fi
   state_validate "$path" || return 1
   py="$(_state_python)" || return 0
-  "$py" - "$path" <<'PY'
+  "$py" - "$path" "$model" <<'PY'
 import json
 import os
 import sys
+import tempfile
 
-path = sys.argv[1]
+path, model_path = sys.argv[1:]
+model = json.load(open(model_path, encoding="utf-8"))
 with open(path, "r", encoding="utf-8") as f:
     data = json.load(f)
 changed = False
 for key, default in [
-    ("version", 1),
+    ("version", model.get("schemaVersion", 1)),
+    ("schemaVersion", model.get("schemaVersion", 1)),
     ("steps", {}),
     ("ai_services", []),
     ("aiServices", []),
     ("addons", {}),
     ("tools", []),
+    ("restartPhrases", model.get("restartPhrases", [])),
 ]:
     if key not in data:
         data[key] = default
         changed = True
 if changed:
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix=".state.", suffix=".tmp", dir=os.path.dirname(path) or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 PY
 }
 
 _state_update() {
-  local action="$1" path py
+  local action="$1" path model py
   shift
-  state_init
+  state_init || return 1
   path="$(state_path)"
+  model="$(bss_model_path)"
   py="$(_state_python)" || die "python is required to update ${path/#$HOME/~}"
-  "$py" - "$path" "$action" "$@" <<'PY'
+  "$py" - "$path" "$model" "$action" "$@" <<'PY'
 import json
 import os
 import sys
+import tempfile
 import time
 
-path, action, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+path, model_path, action, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+model = json.load(open(model_path, encoding="utf-8"))
 try:
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
 except Exception:
     data = {}
 
-data.setdefault("version", 1)
+data.setdefault("version", model.get("schemaVersion", 1))
+data.setdefault("schemaVersion", model.get("schemaVersion", 1))
 data.setdefault("steps", {})
 data.setdefault("ai_services", [])
 data.setdefault("aiServices", data.get("ai_services") or [])
 data.setdefault("addons", {})
 data.setdefault("tools", [])
+data.setdefault("restartPhrases", model.get("restartPhrases", []))
 data["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
-labels = {
-    "base-tools": "기본 설치 준비",
-    "shell": "터미널 편의 설정",
-    "github": "GitHub 연결",
-    "ai-tools": "AI 도구 선택",
-    "addons": "추가 도구 추천",
-    "report": "마무리 리포트",
-}
+labels = {row["id"]: row["label"] for row in model.get("steps", [])}
 
 def upsert_tool(name, status, kind, reason="", next_action=""):
     tools = data.setdefault("tools", [])
@@ -162,22 +225,28 @@ elif action == "addon":
     upsert_tool(title, status, "addon", note)
 elif action == "clear":
     data = {
-        "version": 1,
+        "version": model.get("schemaVersion", 1),
+        "schemaVersion": model.get("schemaVersion", 1),
         "steps": {},
         "ai_services": [],
         "aiServices": [],
         "addons": {},
         "tools": [],
+        "restartPhrases": model.get("restartPhrases", []),
         "updated_at": data["updated_at"],
     }
 else:
     raise SystemExit(f"unknown state action: {action}")
 
-tmp = f"{path}.tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(data, f, ensure_ascii=False, indent=2)
-    f.write("\n")
-os.replace(tmp, path)
+fd, tmp = tempfile.mkstemp(prefix=".state.", suffix=".tmp", dir=os.path.dirname(path) or ".")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+finally:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
 PY
 }
 
@@ -239,14 +308,25 @@ state_clear_resume() {
 }
 
 state_append_history() {
-  local event="${1:-event}" status="${2:-ok}" detail="${3:-}" history
+  local event="${1:-event}" status="${2:-ok}" detail="${3:-}" history py
   history="$(history_path)"
   mkdir -p "$(dirname "$history")"
-  event="${event//\"/\'}"
-  status="${status//\"/\'}"
-  detail="${detail//\"/\'}"
-  printf '{"timestamp":"%s","event":"%s","status":"%s","detail":"%s"}\n' \
-    "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$event" "$status" "$detail" >> "$history"
+  py="$(_state_python)" || die "python is required to update ${history/#$HOME/~}"
+  "$py" - "$history" "$event" "$status" "$detail" <<'PY'
+import datetime as dt
+import json
+import sys
+
+path, event, status, detail = sys.argv[1:]
+row = {
+    "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+    "event": event,
+    "status": status,
+    "detail": detail,
+}
+with open(path, "a", encoding="utf-8") as f:
+    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+PY
 }
 
 state_read() {

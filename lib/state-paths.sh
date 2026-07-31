@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+_STATE_PATHS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 bss_helper_home() {
   printf '%s\n' "${BSS_AI_HELPER_HOME:-$HOME/.bss-ai-helper}"
 }
@@ -22,6 +24,14 @@ bss_manual_dir() {
 
 bss_manual_path() {
   printf '%s/index.html\n' "$(bss_manual_dir)"
+}
+
+bss_model_path() {
+  if [[ -n "${BSS_AI_HELPER_MODEL:-}" ]]; then
+    printf '%s\n' "$BSS_AI_HELPER_MODEL"
+  else
+    printf '%s/config/helper-model.json\n' "$(cd "$_STATE_PATHS_DIR/.." && pwd)"
+  fi
 }
 
 bss_ensure_home() {

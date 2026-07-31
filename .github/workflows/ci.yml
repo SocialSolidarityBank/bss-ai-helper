@@ -280,6 +280,14 @@ jobs:
         shell: pwsh
         run: winget --version
 
+      - name: verify state and report contract (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\scripts\qa\windows-state-report-contract.ps1
+
+      - name: verify state and report contract (PowerShell 7)
+        shell: pwsh
+        run: .\scripts\qa\windows-state-report-contract.ps1
+
       - name: install (non-interactive; skip Docker Desktop; Hermes n/a on Windows)
         shell: pwsh
         env:

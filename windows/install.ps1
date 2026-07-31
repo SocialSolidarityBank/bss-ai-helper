@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
   bss-ai-boilerplate -- install the BSS Windows development environment.

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "steps": [
+    { "id": "base-tools", "label": "기본 설치 준비" },
+    { "id": "shell", "label": "터미널 편의 설정" },
+    { "id": "github", "label": "GitHub 연결" },
+    { "id": "ai-tools", "label": "AI 도구 선택" },
+    { "id": "addons", "label": "추가 도구 추천" },
+    { "id": "report", "label": "마무리 리포트" }
+  ],
+  "restartPhrases": [
+    "BSS AI Helper 실행해줘",
+    "AI 세팅 이어서 해줘",
+    "개발환경 설치 도와줘"
+  ],
+  "commandAliases": [
+    "bss-ai-helper",
+    "ai-helper",
+    "bss-ai"
+  ],
+  "officialDocs": [
+    { "label": "Codex CLI", "url": "https://developers.openai.com/codex/cli" },
+    { "label": "Codex IDE", "url": "https://developers.openai.com/codex/ide" },
+    { "label": "Claude Code overview", "url": "https://docs.anthropic.com/en/docs/claude-code/overview" },
+    { "label": "Claude Code IDE integrations", "url": "https://docs.anthropic.com/en/docs/claude-code/ide-integrations" },
+    { "label": "GitHub signup", "url": "https://github.com/signup" },
+    { "label": "GitHub CLI manual", "url": "https://cli.github.com/manual/" },
+    { "label": "oh-my-claudecode", "url": "https://github.com/yeachan-heo/oh-my-claudecode" },
+    { "label": "Superpowers", "url": "https://github.com/obra/superpowers" },
+    { "label": "Matt Pocock Skills", "url": "https://github.com/mattpocock/skills" }
+  ]
+}

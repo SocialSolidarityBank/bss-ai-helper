@@ -1,4 +1,4 @@
-param([switch]$Install)
+﻿param([switch]$Install)
 
 . (Join-Path $PSScriptRoot 'state.ps1')
 

@@ -1,4 +1,4 @@
-function Get-HelperHome {
+﻿function Get-HelperHome {
   if ($env:BSS_AI_HELPER_HOME) { return $env:BSS_AI_HELPER_HOME }
   return (Join-Path $HOME '.bss-ai-helper')
 }
@@ -8,8 +8,37 @@ function Get-HistoryPath { Join-Path (Get-HelperHome) 'history.jsonl' }
 function Get-ReportPath { Join-Path (Get-HelperHome) 'latest-report.md' }
 function Get-ManualPath { Join-Path (Join-Path (Get-HelperHome) 'manual') 'index.html' }
 
+function Get-HelperModelPath {
+  return (Join-Path (Join-Path $PSScriptRoot '..\..') 'config\helper-model.json')
+}
+
+function Get-HelperModel {
+  $path = Get-HelperModelPath
+  if (-not (Test-Path $path)) { throw "helper model not found: $path" }
+  $utf8 = New-Object System.Text.UTF8Encoding($false)
+  return ([System.IO.File]::ReadAllText($path, $utf8) | ConvertFrom-Json)
+}
+
+function Get-StepLabel {
+  param([string]$Step)
+  $model = Get-HelperModel
+  $row = @($model.steps) | Where-Object { $_.id -eq $Step } | Select-Object -First 1
+  if ($row) { return [string]$row.label }
+  return $Step
+}
+
 function New-HelperState {
-  return @{ version = 1; steps = @{}; ai_services = @(); aiServices = @(); addons = @{}; tools = @() }
+  $model = Get-HelperModel
+  return @{
+    version = [int]$model.schemaVersion
+    schemaVersion = [int]$model.schemaVersion
+    steps = @{}
+    ai_services = @()
+    aiServices = @()
+    addons = @{}
+    tools = @()
+    restartPhrases = @($model.restartPhrases)
+  }
 }
 
 function ConvertTo-PlainObject {
@@ -37,18 +66,21 @@ function Read-HelperState {
     return (New-HelperState)
   }
   try {
-    $parsed = Get-Content $path -Raw | ConvertFrom-Json
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $parsed = [System.IO.File]::ReadAllText($path, $utf8) | ConvertFrom-Json
     $state = ConvertTo-PlainObject -Value $parsed
-    if (-not $state.ContainsKey('version')) { $state['version'] = 1 }
+    $model = Get-HelperModel
+    if (-not $state.ContainsKey('version')) { $state['version'] = [int]$model.schemaVersion }
+    if (-not $state.ContainsKey('schemaVersion')) { $state['schemaVersion'] = [int]$model.schemaVersion }
     if (-not $state.ContainsKey('steps')) { $state['steps'] = @{} }
     if (-not $state.ContainsKey('ai_services')) { $state['ai_services'] = @() }
     if (-not $state.ContainsKey('aiServices')) { $state['aiServices'] = @($state['ai_services']) }
     if (-not $state.ContainsKey('addons')) { $state['addons'] = @{} }
     if (-not $state.ContainsKey('tools')) { $state['tools'] = @() }
+    if (-not $state.ContainsKey('restartPhrases')) { $state['restartPhrases'] = @($model.restartPhrases) }
     return $state
   } catch {
-    Write-Warn "진행 상태 파일을 읽을 수 없습니다. 파일은 지우지 않았습니다."
-    return (New-HelperState)
+    throw "malformed state.json: $path ($($_.Exception.Message))"
   }
 }
 
@@ -57,19 +89,53 @@ function Write-HelperState {
   $homeDir = Get-HelperHome
   New-Item -ItemType Directory -Path $homeDir -Force | Out-Null
   $State['updated_at'] = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-  $State | ConvertTo-Json -Depth 8 | Set-Content -Path (Get-StatePath) -Encoding UTF8
+  $path = Get-StatePath
+  $temp = Join-Path $homeDir ([System.IO.Path]::GetRandomFileName())
+  $json = $State | ConvertTo-Json -Depth 8
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  try {
+    [System.IO.File]::WriteAllText($temp, $json + [Environment]::NewLine, $utf8NoBom)
+    if (Test-Path $path) {
+      [System.IO.File]::Replace($temp, $path, $null)
+    } else {
+      [System.IO.File]::Move($temp, $path)
+    }
+  } finally {
+    if (Test-Path $temp) { Remove-Item $temp -Force }
+  }
+}
+
+function Add-Utf8JsonLine {
+  param([string]$Path, [string]$Line)
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $bytes = $utf8NoBom.GetBytes($Line + [Environment]::NewLine)
+  $stream = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
+  try {
+    $stream.Write($bytes, 0, $bytes.Length)
+  } finally {
+    $stream.Dispose()
+  }
 }
 
 function Initialize-HelperState {
   $path = Get-StatePath
-  if (-not (Test-Path $path)) { Write-HelperState -State (Read-HelperState) }
+  if (-not (Test-Path $path)) {
+    Write-HelperState -State (New-HelperState)
+    return
+  }
+  Read-HelperState | Out-Null
 }
 
 function Set-StepStatus {
   param([string]$Step, [string]$Status, [string]$Note = '')
   $state = Read-HelperState
   if (-not $state.ContainsKey('steps')) { $state['steps'] = @{} }
-  $state['steps'][$Step] = @{ status = $Status; note = $Note }
+  $state['steps'][$Step] = @{
+    status = $Status
+    label = Get-StepLabel -Step $Step
+    note = $Note
+    reason = $Note
+  }
   Write-HelperState -State $state
 }
 
@@ -137,13 +203,20 @@ function Set-AddonStatus {
   $state = Read-HelperState
   if (-not $state.ContainsKey('addons')) { $state['addons'] = @{} }
   $state['addons'][$Id] = @{ title = $Title; status = $Status; seen = $true; note = $Note }
+  Set-ToolInState -State $state -Name $Title -Status $Status -Kind 'addon' -Reason $Note
   Write-HelperState -State $state
 }
 
 function Append-History {
-  param([string]$Line)
+  param([string]$Event = 'event', [string]$Status = 'ok', [string]$Detail = '')
   New-Item -ItemType Directory -Path (Get-HelperHome) -Force | Out-Null
-  Add-Content -Path (Get-HistoryPath) -Value $Line -Encoding UTF8
+  $row = @{
+    timestamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    event = $Event
+    status = $Status
+    detail = $Detail
+  } | ConvertTo-Json -Compress
+  Add-Utf8JsonLine -Path (Get-HistoryPath) -Line $row
 }
 
 function Clear-ResumeState {
@@ -153,38 +226,57 @@ function Clear-ResumeState {
 function Show-Status {
   $path = Get-StatePath
   if (-not (Test-Path $path)) { Write-Info "진행 상태가 아직 없습니다."; return }
-  $state = Read-HelperState
-  $labels = @(
-    @{ key = 'base-tools'; label = '기본 설치 준비' },
-    @{ key = 'shell'; label = '터미널 편의 설정' },
-    @{ key = 'github'; label = 'GitHub 연결' },
-    @{ key = 'ai-tools'; label = 'AI 도구 선택' },
-    @{ key = 'addons'; label = '추가 도구 추천' }
-  )
+  try {
+    $state = Read-HelperState
+  } catch {
+    Write-Output 'BSS AI Helper 진행 상태'
+    Write-Output "상태 파일을 읽을 수 없습니다: $path"
+    Write-Output "원인: $($_.Exception.Message)"
+    Write-Output '파일은 지우지 않았습니다. `-ResetState`를 선택하기 전까지 그대로 둡니다.'
+    return
+  }
+  $model = Get-HelperModel
+  $labels = @($model.steps | ForEach-Object { @{ key = [string]$_.id; label = [string]$_.label } })
   $icons = @{
     complete = '● 완료'
+    completed = '● 완료'
     skipped = '△ 건너뜀'
     failed = '× 실패'
+    in_progress = '◐ 진행 중'
+    running = '◐ 진행 중'
     pending = '○ 대기'
   }
   $progressed = 0
+  $failed = @()
   foreach ($item in $labels) {
     $key = $item.key
     $row = $null
     if ($state['steps']) { $row = $state['steps'][$key] }
-    if ($row -and @('complete', 'skipped') -contains $row['status']) { $progressed += 1 }
+    if ($row -and @('complete', 'completed', 'skipped') -contains $row['status']) { $progressed += 1 }
+    if ($row -and $row['status'] -eq 'failed') {
+      $reason = if ($row['reason']) { $row['reason'] } elseif ($row['note']) { $row['note'] } else { '원인 미기록' }
+      $failed += @{ label = $item.label; reason = $reason }
+    }
   }
-  Write-Output "진행 상태: $progressed/$($labels.Count)"
+  Write-Output 'BSS AI Helper 진행 상태'
+  Write-Output "$progressed/$($labels.Count) 진행됨"
   foreach ($item in $labels) {
     $key = $item.key
     $row = $null
     if ($state['steps']) { $row = $state['steps'][$key] }
     $status = if ($row) { $row['status'] } else { 'pending' }
-    $note = if ($row) { $row['note'] } else { '' }
+    $note = if ($row -and $row['note']) { $row['note'] } elseif ($row -and $row['reason']) { $row['reason'] } else { '' }
     $suffix = if ($note) { " - $note" } else { '' }
-    $icon = if ($icons.ContainsKey($status)) { $icons[$status] } else { $status }
-    Write-Output "$icon $($item.label)$suffix"
+    $icon = if ($icons.ContainsKey($status)) { $icons[$status] } else { '○ 대기' }
+    Write-Output "$icon  $($item.label)$suffix"
   }
+  if ($failed.Count -gt 0) {
+    Write-Output ''
+    Write-Output '다음 행동'
+    foreach ($item in $failed) { Write-Output "- $($item.label): $($item.reason)" }
+  }
+  Write-Output ''
+  Write-Output '다시 시작 문구: BSS AI Helper 실행해줘'
 }
 
 function Show-HelperStatus {

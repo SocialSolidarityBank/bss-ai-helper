@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 
 bss_show_status() {
-  local state
+  local state model
   state="$(bss_state_path)"
+  model="$(bss_model_path)"
 
   if [[ ! -f "$state" ]]; then
     printf 'BSS AI Helper 진행 상태\n'
@@ -17,20 +18,14 @@ bss_show_status() {
     return 0
   fi
 
-  python3 - "$state" <<'PY'
+  python3 - "$state" "$model" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-state_path = Path(sys.argv[1])
-order = [
-    ("base-tools", "기본 설치 준비"),
-    ("shell", "터미널 편의 설정"),
-    ("github", "GitHub 연결"),
-    ("ai-tools", "AI 도구 선택"),
-    ("addons", "추가 도구 추천"),
-    ("report", "마무리 리포트"),
-]
+state_path, model_path = map(Path, sys.argv[1:])
+model = json.loads(model_path.read_text(encoding="utf-8"))
+order = [(row["id"], row["label"]) for row in model.get("steps", [])]
 symbols = {
     "complete": "● 완료",
     "completed": "● 완료",
