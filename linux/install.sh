@@ -66,6 +66,18 @@ if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
 fi
 # If we bootstrapped (cloned), hand off to the cloned copy with the original args.
 if [[ "$SELF" != "$ROOT/install.sh" && -f "$ROOT/install.sh" ]]; then
+  # When bootstrapped via `curl … | bash`, our stdin is the (now-exhausted) curl
+  # pipe. Handed off as-is, the cloned copy would see a non-interactive stdin
+  # (`-t 0` false) and skip the question wizard, silently installing the full
+  # set instead. Reattach the real terminal so the wizard can prompt. A genuine
+  # non-interactive run (CI: no usable /dev/tty, or --yes/--classic) still falls
+  # through to direct mode because the wizard gate also checks those.
+  # Probe /dev/tty for real openability in a subshell first: the device node can
+  # exist yet be unopenable (no controlling terminal), and redirecting from it
+  # then would abort the whole install.
+  if (exec < /dev/tty) 2>/dev/null; then
+    exec bash "$ROOT/install.sh" "$@" < /dev/tty
+  fi
   exec bash "$ROOT/install.sh" "$@"
 fi
 
